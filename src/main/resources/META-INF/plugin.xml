@@ -1,0 +1,28 @@
+<idea-plugin>
+    <id>com.example.code-copy-chat</id>
+    <name>CodeCopyForChat</name>
+    <version>1.0</version>
+    <vendor email="your@mail.com">YourName</vendor>
+
+    <description>复制选中代码为AI聊天格式</description>
+    <change-notes>First release</change-notes>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
+
+    <actions>
+        <action id="com.example.CopyForChat"
+                class="com.example.codecopychat.CopySelectionForChatAction"
+                text="Copy For Chat"
+                description="复制适合 AI 阅读的内容">
+            <add-to-group group-id="EditorPopupMenu" anchor="first"/>
+            <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt C"/>
+        </action>
+        <action id="com.example.CopyFilePathFromProjectView"
+                class="com.example.codecopychat.CopyFilePathFromProjectViewAction"
+                text="Copy For Chat"
+                description="复制适合 AI 阅读的内容">
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="first"/>
+        </action>
+    </actions>
+</idea-plugin>
