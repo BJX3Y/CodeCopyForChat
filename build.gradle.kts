@@ -16,6 +16,7 @@ repositories {
 intellij {
     version.set("2024.1")
     type.set("IC") // Target IDE Platform
+    plugins.set(listOf("org.jetbrains.plugins.terminal"))
     instrumentCode.set(false)
 }
 

@@ -14,6 +14,9 @@ import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiElement
 import java.awt.datatransfer.StringSelection
 import java.nio.file.Path
+import com.intellij.terminal.ui.TerminalWidget
+import org.jetbrains.plugins.terminal.ShellTerminalWidget
+import org.jetbrains.plugins.terminal.TerminalToolWindowManager
 
 class CopySelectionForChatAction : AnAction() {
     override fun actionPerformed(e: AnActionEvent) {
@@ -24,18 +27,7 @@ class CopySelectionForChatAction : AnAction() {
 
         if (!selectionModel.hasSelection()) return
 
-        val selectedText = selectionModel.selectedText ?: return
-        val startLine = editor.document.getLineNumber(selectionModel.selectionStart) + 1
-        val endLine = editor.document.getLineNumber(selectionModel.selectionEnd) + 1
-        val filePath = resolveDisplayPath(project, file)
-        val ext = file.extension.orEmpty()
-
-        val result = buildString {
-            appendLine("// File: $filePath (Lines $startLine-$endLine)")
-            appendLine("```$ext")
-            appendLine(selectedText.trimEnd())
-            appendLine("```")
-        }
+        val result = buildChatContent(project, file, editor) ?: return
 
         CopyPasteManager.getInstance().setContents(StringSelection(result))
     }
@@ -47,6 +39,30 @@ class CopySelectionForChatAction : AnAction() {
 
 }
 
+class CopyToTerminalAction : AnAction() {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val editor = e.getData(CommonDataKeys.EDITOR) ?: return
+        val project = e.project ?: return
+        val file = e.getData(CommonDataKeys.VIRTUAL_FILE) ?: return
+        val content = buildChatContent(project, file, editor) ?: return
+
+        val terminal: TerminalWidget = currentTerminalWidget(project)
+            ?: return
+
+        CopyPasteManager.getInstance().setContents(StringSelection(content))
+        writeToTerminal(terminal, content)
+    }
+
+    override fun update(e: AnActionEvent) {
+        val editor = e.getData(CommonDataKeys.EDITOR)
+        val project = e.project
+        e.presentation.isEnabledAndVisible =
+            editor?.selectionModel?.hasSelection() == true && project?.let(::currentTerminalWidget) != null
+    }
+}
+
 class CopyFilePathFromProjectViewAction : AnAction() {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
@@ -55,17 +71,7 @@ class CopyFilePathFromProjectViewAction : AnAction() {
         val files = extractSelectedFiles(e)
             ?: return
 
-        val content = buildString {
-            if (files.size == 1) {
-                appendLine("// Relevant file:")
-                appendLine("- ${resolveDisplayPath(project, files.first())}")
-            } else {
-                appendLine("// Relevant files:")
-                files.forEach { file ->
-                    appendLine("- ${resolveDisplayPath(project, file)}")
-                }
-            }
-        }.trimEnd()
+        val content = buildProjectViewContent(project, files)
 
         CopyPasteManager.getInstance().setContents(StringSelection(content))
     }
@@ -73,6 +79,27 @@ class CopyFilePathFromProjectViewAction : AnAction() {
     override fun update(e: AnActionEvent) {
         e.presentation.isVisible = true
         e.presentation.isEnabled = true
+    }
+}
+
+class CopyProjectViewToTerminalAction : AnAction() {
+    override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val project = e.project ?: return
+        val files = extractSelectedFiles(e) ?: return
+        val terminal: TerminalWidget = currentTerminalWidget(project) ?: return
+        val content = buildProjectViewContent(project, files)
+
+        CopyPasteManager.getInstance().setContents(StringSelection(content))
+        writeToTerminal(terminal, content)
+
+    }
+
+    override fun update(e: AnActionEvent) {
+        val project = e.project
+        e.presentation.isEnabledAndVisible =
+            extractSelectedFiles(e)?.isNotEmpty() == true && project?.let(::currentTerminalWidget) != null
     }
 }
 
@@ -106,6 +133,64 @@ private fun PsiElement.toVirtualFile(): VirtualFile? {
         is PsiDirectory -> virtualFile
         else -> containingFile?.virtualFile ?: navigationElement.containingFile?.virtualFile
     }
+}
+
+private fun currentTerminalWidget(project: com.intellij.openapi.project.Project): TerminalWidget? {
+    return TerminalToolWindowManager.getInstance(project).toolWindow
+        ?.contentManager
+        ?.selectedContent
+        ?.let { TerminalToolWindowManager.findWidgetByContent(it) }
+}
+
+private fun writeToTerminal(terminal: TerminalWidget, content: String) {
+    val shellWidget = ShellTerminalWidget.asShellJediTermWidget(terminal)
+    val prefix = if (shellWidget?.typedShellCommand.isNullOrEmpty()) "\n" else ""
+    val terminalContent = prefix + content.trimEnd('\r', '\n')
+
+    terminal.ttyConnectorAccessor.executeWithTtyConnector { ttyConnector ->
+        ttyConnector.write(terminalContent)
+    }
+
+    terminal.requestFocus()
+}
+
+private fun buildChatContent(
+    project: com.intellij.openapi.project.Project?,
+    file: VirtualFile,
+    editor: com.intellij.openapi.editor.Editor,
+): String? {
+    val selectionModel = editor.selectionModel
+    if (!selectionModel.hasSelection()) return null
+
+    val selectedText = selectionModel.selectedText ?: return null
+    val startLine = editor.document.getLineNumber(selectionModel.selectionStart) + 1
+    val endLine = editor.document.getLineNumber(selectionModel.selectionEnd) + 1
+    val filePath = resolveDisplayPath(project, file)
+    val ext = file.extension.orEmpty()
+
+    return buildString {
+        appendLine("// File: $filePath (Lines $startLine-$endLine)")
+        appendLine("```$ext")
+        appendLine(selectedText.trimEnd())
+        appendLine("```")
+    }
+}
+
+private fun buildProjectViewContent(
+    project: com.intellij.openapi.project.Project?,
+    files: List<VirtualFile>,
+): String {
+    return buildString {
+        if (files.size == 1) {
+            appendLine("// Relevant file:")
+            appendLine("- ${resolveDisplayPath(project, files.first())}")
+        } else {
+            appendLine("// Relevant files:")
+            files.forEach { file ->
+                appendLine("- ${resolveDisplayPath(project, file)}")
+            }
+        }
+    }.trimEnd()
 }
 
 private fun resolveDisplayPath(project: com.intellij.openapi.project.Project?, file: VirtualFile): String {
