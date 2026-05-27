@@ -68,10 +68,10 @@ class CopyFilePathFromProjectViewAction : AnAction() {
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project
-        val files = extractSelectedFiles(e)
+        val entries = extractSelectedEntries(e)
             ?: return
 
-        val content = buildProjectViewContent(project, files)
+        val content = buildProjectViewContent(project, entries)
 
         CopyPasteManager.getInstance().setContents(StringSelection(content))
     }
@@ -87,9 +87,9 @@ class CopyProjectViewToTerminalAction : AnAction() {
 
     override fun actionPerformed(e: AnActionEvent) {
         val project = e.project ?: return
-        val files = extractSelectedFiles(e) ?: return
+        val entries = extractSelectedEntries(e) ?: return
         val terminal: TerminalWidget = currentTerminalWidget(project) ?: return
-        val content = buildProjectViewContent(project, files)
+        val content = buildProjectViewContent(project, entries)
 
         CopyPasteManager.getInstance().setContents(StringSelection(content))
         writeToTerminal(terminal, content)
@@ -99,30 +99,27 @@ class CopyProjectViewToTerminalAction : AnAction() {
     override fun update(e: AnActionEvent) {
         val project = e.project
         e.presentation.isEnabledAndVisible =
-            extractSelectedFiles(e)?.isNotEmpty() == true && project?.let(::currentTerminalWidget) != null
+            extractSelectedEntries(e)?.isNotEmpty() == true && project?.let(::currentTerminalWidget) != null
     }
 }
 
-private fun extractSelectedFiles(e: AnActionEvent): List<VirtualFile>? {
+private fun extractSelectedEntries(e: AnActionEvent): List<VirtualFile>? {
     e.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)
-        ?.filterNot { it.isDirectory }
         ?.takeIf { it.isNotEmpty() }
+        ?.distinctBy { it.path }
         ?.let { return it }
 
     e.getData(CommonDataKeys.VIRTUAL_FILE)
-        ?.takeIf { !it.isDirectory }
         ?.let { return listOf(it) }
 
     e.getData(LangDataKeys.PSI_ELEMENT_ARRAY)
         ?.mapNotNull { it.toVirtualFile() }
-        ?.filterNot { it.isDirectory }
         ?.distinctBy { it.path }
         ?.takeIf { it.isNotEmpty() }
         ?.let { return it }
 
     e.getData(PSI_ELEMENT)
         ?.toVirtualFile()
-        ?.takeIf { !it.isDirectory }
         ?.let { return listOf(it) }
 
     return null
@@ -145,7 +142,7 @@ private fun currentTerminalWidget(project: com.intellij.openapi.project.Project)
 private fun writeToTerminal(terminal: TerminalWidget, content: String) {
     val shellWidget = ShellTerminalWidget.asShellJediTermWidget(terminal)
     val prefix = if (shellWidget?.typedShellCommand.isNullOrEmpty()) "\n" else ""
-    val terminalContent = prefix + content.trimEnd('\r', '\n')
+    val terminalContent = prefix + ensureTrailingNewline(content)
 
     terminal.ttyConnectorAccessor.executeWithTtyConnector { ttyConnector ->
         ttyConnector.write(terminalContent)
@@ -178,19 +175,26 @@ private fun buildChatContent(
 
 private fun buildProjectViewContent(
     project: com.intellij.openapi.project.Project?,
-    files: List<VirtualFile>,
+    entries: List<VirtualFile>,
 ): String {
     return buildString {
-        if (files.size == 1) {
-            appendLine("// Relevant file:")
-            appendLine("- ${resolveDisplayPath(project, files.first())}")
+        if (entries.size == 1) {
+            val entry = entries.first()
+            appendLine("// Relevant ${entry.displayType()}:")
+            appendLine("- ${resolveDisplayPath(project, entry)} (${entry.displayType()})")
         } else {
-            appendLine("// Relevant files:")
-            files.forEach { file ->
-                appendLine("- ${resolveDisplayPath(project, file)}")
+            appendLine("// Relevant entries:")
+            entries.forEach { entry ->
+                appendLine("- ${resolveDisplayPath(project, entry)} (${entry.displayType()})")
             }
         }
-    }.trimEnd()
+    }
+}
+
+private fun VirtualFile.displayType(): String = if (isDirectory) "folder" else "file"
+
+private fun ensureTrailingNewline(content: String): String {
+    return content.trimEnd('\r', '\n') + "\n"
 }
 
 private fun resolveDisplayPath(project: com.intellij.openapi.project.Project?, file: VirtualFile): String {
